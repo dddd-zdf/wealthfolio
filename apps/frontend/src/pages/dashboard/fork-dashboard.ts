@@ -136,33 +136,38 @@ export function useDashboardChart({
 
   const lastWebDayPoint = isWeb && intradayRange === "1D" ? intradayPoints?.at(-1) : undefined;
   const dailyEndpoint = dailyChartData.at(-1);
-  // Activity corrections rebuild daily valuations. Saved web observations can
-  // still carry the old cash flow, so use the daily series until they agree.
-  const hasStaleDayCashFlow =
+  // A ledger correction can leave a session's saved observations on an old
+  // cash-flow basis. Anchor them to the corrected daily endpoint while
+  // preserving their timestamps and point-to-point changes.
+  const correctedDayEndpoint =
     lastWebDayPoint !== undefined &&
     dailyEndpoint !== undefined &&
     !dailyEndpoint.isUnavailable &&
     dailyEndpoint.currency === baseCurrency &&
     dailyEndpoint.date === formatZonedDateKey(new Date(lastWebDayPoint.timestamp), timezone) &&
     // Ignore rounding noise between the daily and intraday aggregations.
-    Math.abs(dailyEndpoint.netContribution - lastWebDayPoint.netContributionBase) > 0.005;
+    Math.abs(dailyEndpoint.netContribution - lastWebDayPoint.netContributionBase) > 0.005
+      ? dailyEndpoint
+      : undefined;
 
   const chartData = useMemo<HistoryChartData[]>(() => {
-    if (
-      intradayRange &&
-      intradayPoints &&
-      intradayPoints.length >= minimumPoints &&
-      !hasStaleDayCashFlow
-    ) {
-      // Native curves are reconstructed from daily anchors. Web points are
-      // observed values and keep their original amounts.
+    if (intradayRange && intradayPoints && intradayPoints.length >= minimumPoints) {
       const last = intradayPoints[intradayPoints.length - 1];
       const lastDay = last.timestamp.slice(0, 10);
-      const offset = !isWeb && totalValue > 0 ? totalValue - last.totalValueBase : 0;
+      // Native curves are reconstructed from daily anchors and follow the live
+      // balance on their final day. Web observations otherwise stay as recorded.
+      const nativeAnchor = !isWeb && totalValue > 0 ? totalValue : last.totalValueBase;
+      const valueAnchor = correctedDayEndpoint?.totalValue ?? nativeAnchor;
+      const valueOffset = valueAnchor - last.totalValueBase;
+      const contributionOffset = correctedDayEndpoint
+        ? correctedDayEndpoint.netContribution - last.netContributionBase
+        : 0;
       return intradayPoints.map((point) => ({
         date: point.timestamp,
-        totalValue: point.totalValueBase + (point.timestamp.startsWith(lastDay) ? offset : 0),
-        netContribution: point.netContributionBase,
+        totalValue:
+          point.totalValueBase +
+          (correctedDayEndpoint || point.timestamp.startsWith(lastDay) ? valueOffset : 0),
+        netContribution: point.netContributionBase + contributionOffset,
         currency: baseCurrency,
       }));
     }
@@ -171,7 +176,7 @@ export function useDashboardChart({
     intradayRange,
     intradayPoints,
     minimumPoints,
-    hasStaleDayCashFlow,
+    correctedDayEndpoint,
     totalValue,
     dailyChartData,
     baseCurrency,
@@ -200,6 +205,5 @@ export function useDashboardChart({
     timeDomain,
     isIntradayLoading,
     hasIntradayData: chartData !== dailyChartData,
-    hasStaleDayCashFlow,
   };
 }

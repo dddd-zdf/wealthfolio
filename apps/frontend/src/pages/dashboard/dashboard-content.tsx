@@ -247,9 +247,7 @@ export function DashboardContent({
       hoveredPoint.currency === endPoint.currency &&
       hoveredPoint.totalValue === endPoint.totalValue &&
       hoveredPoint.netContribution === endPoint.netContribution;
-    const isCorrectedDayEnd =
-      forkChart.hasStaleDayCashFlow && hoveredPoint === lastChartPoint && hoveredDate === todayISO;
-    if (isPerformanceEnd || (isCorrectedDayEnd && !isGainLoading)) {
+    if (isPerformanceEnd) {
       hoveredGain = { amount: gainLossAmount, percent: simpleReturn };
     } else if (
       openingPoint &&

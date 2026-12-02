@@ -569,7 +569,7 @@ describe("DashboardContent", () => {
     expect(screen.getByText("gain-percent:0.4")).toBeInTheDocument();
   });
 
-  it("uses the corrected daily endpoint when 1D observations still include an old deposit", async () => {
+  it("preserves the 1D curve while aligning observations to a corrected daily endpoint", async () => {
     uiMocks.intervalCode = "1D";
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-02T21:17:00Z"));
@@ -593,8 +593,8 @@ describe("DashboardContent", () => {
       const intradayPoints = [
         { timestamp: "2026-12-02T14:30:00Z", totalValueBase: 101000, netContributionBase: 83500 },
         {
-          timestamp: "2026-12-02T22:11:00Z",
-          totalValueBase: 100100,
+          timestamp: "2026-12-02T21:11:00Z",
+          totalValueBase: 100110,
           netContributionBase: 83500,
         },
       ];
@@ -608,8 +608,15 @@ describe("DashboardContent", () => {
 
       render(<DashboardContent />);
       const chart = screen.getByTestId("history-chart");
-      expect(chart).toHaveAttribute("data-chart-values", "[100000,96600]");
-      expect(chart).toHaveAttribute("data-time-domain", "null");
+      expect(chart).toHaveAttribute("data-chart-values", "[97490,96600]");
+      expect(chart).toHaveAttribute(
+        "data-time-domain",
+        JSON.stringify([
+          Date.parse(intradayPoints[0].timestamp),
+          Date.parse(intradayPoints[1].timestamp),
+        ]),
+      );
+      expect(chart).toHaveAttribute("data-reference-value", "100000");
       expect(screen.getByText("balance:96600")).toBeInTheDocument();
       expect(screen.getByText("gain-amount:-3400")).toBeInTheDocument();
 
