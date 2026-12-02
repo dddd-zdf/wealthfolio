@@ -569,6 +569,58 @@ describe("DashboardContent", () => {
     expect(screen.getByText("gain-percent:0.4")).toBeInTheDocument();
   });
 
+  it("uses the corrected daily endpoint when 1D observations still include an old deposit", async () => {
+    uiMocks.intervalCode = "1D";
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-02T21:17:00Z"));
+    try {
+      mockCurrentValuation(96600);
+      mockUseSettingsContext.mockReturnValue({
+        settings: { baseCurrency: "CAD", timezone: "America/Vancouver" },
+      } as ReturnType<typeof useSettingsContext>);
+      mockUseHoldings.mockReturnValue({
+        holdings: [{ holdingType: "security", dayChange: { local: -3400, base: -3400 } }],
+        isComplete: true,
+        isLoading: false,
+      } as unknown as ReturnType<typeof useHoldings>);
+      mockUseValuationHistory.mockReturnValue({
+        valuationHistory: [
+          { valuationDate: "2026-12-01", totalValueBase: 100000, netContributionBase: 80000 },
+          { valuationDate: "2026-12-02", totalValueBase: 96600, netContributionBase: 80000 },
+        ],
+        isLoading: false,
+      } as ReturnType<typeof useValuationHistory>);
+      const intradayPoints = [
+        { timestamp: "2026-12-02T14:30:00Z", totalValueBase: 101000, netContributionBase: 83500 },
+        {
+          timestamp: "2026-12-02T22:11:00Z",
+          totalValueBase: 100100,
+          netContributionBase: 83500,
+        },
+      ];
+      mockUseQuery.mockImplementation(
+        (options) =>
+          ({
+            isLoading: false,
+            data: options.queryKey[1] === "intraday" ? intradayPoints : undefined,
+          }) as ReturnType<typeof useQuery>,
+      );
+
+      render(<DashboardContent />);
+      const chart = screen.getByTestId("history-chart");
+      expect(chart).toHaveAttribute("data-chart-values", "[100000,96600]");
+      expect(chart).toHaveAttribute("data-time-domain", "null");
+      expect(screen.getByText("balance:96600")).toBeInTheDocument();
+      expect(screen.getByText("gain-amount:-3400")).toBeInTheDocument();
+
+      await userEvent.hover(chart);
+      expect(screen.getByText("balance:96600")).toBeInTheDocument();
+      expect(screen.getByText("gain-amount:-3400")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("waits for the 1D baseline before showing hover gains", async () => {
     uiMocks.intervalCode = "1D";
     mockCurrentValuation(1130);

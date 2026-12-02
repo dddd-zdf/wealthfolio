@@ -6,6 +6,7 @@
 // - Other periods: money-weighted return beside the simple return.
 import { getIntradayValuations, isWeb } from "@/adapters";
 import type { HistoryChartData } from "@/components/history-chart";
+import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { performanceMoneyWeightedReturn, summarizeDayChange } from "@/lib/fork-performance";
 import { performancePeriodPnl, performanceSummaryReturn } from "@/lib/performance";
 import { QueryKeys } from "@/lib/query-keys";
@@ -99,6 +100,7 @@ interface DashboardChartInput {
   scopeKey: string;
   totalValue: number;
   baseCurrency: string;
+  timezone?: string | null;
   dailyChartData: HistoryChartData[];
 }
 
@@ -108,6 +110,7 @@ export function useDashboardChart({
   scopeKey,
   totalValue,
   baseCurrency,
+  timezone,
   dailyChartData,
 }: DashboardChartInput) {
   // The web 1D chart can show one observed point as a dot.
@@ -131,8 +134,26 @@ export function useDashboardChart({
     retry: 1,
   });
 
+  const lastWebDayPoint = isWeb && intradayRange === "1D" ? intradayPoints?.at(-1) : undefined;
+  const dailyEndpoint = dailyChartData.at(-1);
+  // Activity corrections rebuild daily valuations. Saved web observations can
+  // still carry the old cash flow, so use the daily series until they agree.
+  const hasStaleDayCashFlow =
+    lastWebDayPoint !== undefined &&
+    dailyEndpoint !== undefined &&
+    !dailyEndpoint.isUnavailable &&
+    dailyEndpoint.currency === baseCurrency &&
+    dailyEndpoint.date === formatZonedDateKey(new Date(lastWebDayPoint.timestamp), timezone) &&
+    // Ignore rounding noise between the daily and intraday aggregations.
+    Math.abs(dailyEndpoint.netContribution - lastWebDayPoint.netContributionBase) > 0.005;
+
   const chartData = useMemo<HistoryChartData[]>(() => {
-    if (intradayRange && intradayPoints && intradayPoints.length >= minimumPoints) {
+    if (
+      intradayRange &&
+      intradayPoints &&
+      intradayPoints.length >= minimumPoints &&
+      !hasStaleDayCashFlow
+    ) {
       // Native curves are reconstructed from daily anchors. Web points are
       // observed values and keep their original amounts.
       const last = intradayPoints[intradayPoints.length - 1];
@@ -146,12 +167,20 @@ export function useDashboardChart({
       }));
     }
     return dailyChartData;
-  }, [intradayRange, intradayPoints, minimumPoints, totalValue, dailyChartData, baseCurrency]);
+  }, [
+    intradayRange,
+    intradayPoints,
+    minimumPoints,
+    hasStaleDayCashFlow,
+    totalValue,
+    dailyChartData,
+    baseCurrency,
+  ]);
 
   // 1D shows a single session: span all of it so a half-finished day fills half
   // the chart instead of stretching across the full width.
   const timeDomain = useMemo((): [number, number] | undefined => {
-    if (selectedInterval !== "1D" || !intradayPoints || intradayPoints.length < minimumPoints) {
+    if (selectedInterval !== "1D" || chartData === dailyChartData || !intradayPoints) {
       return undefined;
     }
     const firstPoint = Date.parse(intradayPoints[0].timestamp);
@@ -164,12 +193,13 @@ export function useDashboardChart({
           .getTime()
       : firstPoint;
     return [open, Math.max(open + REGULAR_SESSION_MS, lastPoint)];
-  }, [selectedInterval, intradayPoints, minimumPoints]);
+  }, [selectedInterval, intradayPoints, chartData, dailyChartData]);
 
   return {
     chartData,
     timeDomain,
     isIntradayLoading,
     hasIntradayData: chartData !== dailyChartData,
+    hasStaleDayCashFlow,
   };
 }
