@@ -383,8 +383,8 @@ async fn mcp_pat_lifecycle() {
     let tools = list["result"]["tools"].as_array().unwrap();
     assert_eq!(
         tools.len(),
-        10,
-        "read-only catalog must expose 10 tools: {tools:?}"
+        12,
+        "read-only catalog must expose 12 tools: {tools:?}"
     );
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
@@ -4770,26 +4770,17 @@ async fn spending_only_reads_are_scoped_paginated_and_available_without_investme
     )
     .await;
     let list = parse_sse_data(&list.text().await.unwrap());
-    let names = list["result"]["tools"]
+    let mut names = list["result"]["tools"]
         .as_array()
         .unwrap()
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect::<Vec<_>>();
-    for name in [
-        "get_spending_context",
-        "search_spending_transactions",
-        "list_transaction_categories",
-        "list_categorization_context",
-        "propose_transaction_categories",
-        "create_categorization_rule",
-        "list_categorization_rules",
-    ] {
-        // The fork keeps the MCP listing intentionally small. Spending tools
-        // remain callable by name when the token has spending:read, but are
-        // not advertised through tools/list.
-        assert!(!names.contains(&name), "{name}");
-    }
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        ["get_spending_report", "search_spending_transactions"]
+    );
     for name in [
         "search_activities",
         "get_holdings",
@@ -4797,7 +4788,6 @@ async fn spending_only_reads_are_scoped_paginated_and_available_without_investme
         "commit_transaction_categories",
         "rerun_categorization_rules",
     ] {
-        assert!(!names.contains(&name), "{name}");
         assert!(
             mcp_call_tool_error(&server, pat, &session, name, serde_json::json!({}))
                 .await
@@ -4952,11 +4942,11 @@ async fn mcp_permission_edits_apply_in_the_existing_session() {
         )
         .await;
         let list = parse_sse_data(&response.text().await.unwrap());
-        let visible = list["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "get_goals");
+        let tools = list["result"]["tools"].as_array().unwrap();
+        for name in ["get_spending_report", "search_spending_transactions"] {
+            assert!(!tools.iter().any(|tool| tool["name"] == name), "{name}");
+        }
+        let visible = tools.iter().any(|t| t["name"] == "get_goals");
         if scopes.as_array().unwrap().len() == 2 {
             // Fork MCP listing is a stable allowlist; permission edits change
             // call authorization without expanding tools/list.
