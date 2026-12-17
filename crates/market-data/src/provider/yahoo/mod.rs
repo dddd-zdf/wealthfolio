@@ -5,6 +5,7 @@
 //! - Cryptocurrencies (e.g., BTC-USD)
 //! - Foreign exchange rates (e.g., EURUSD=X)
 
+mod fork_session;
 mod models;
 
 use std::sync::RwLock;
@@ -522,10 +523,12 @@ impl YahooProvider {
             .and_then(|m| m.currency)
             .unwrap_or_else(|| ResolverChain::new().quote_currency(&"YAHOO".into(), context));
 
-        let yahoo_quote = response.last_quote().map_err(|e| {
-            warn!("No quotes returned for {}: {}", symbol, e);
-            MarketDataError::SymbolNotFound(symbol.to_string())
-        })?;
+        let yahoo_quote = fork_session::daily_quotes(&response, .., Utc::now().timestamp())
+            .and_then(|mut quotes| quotes.pop().ok_or(yahoo::YahooError::NoQuotes))
+            .map_err(|e| {
+                warn!("No quotes returned for {}: {}", symbol, e);
+                MarketDataError::SymbolNotFound(symbol.to_string())
+            })?;
 
         self.yahoo_quote_to_quote(yahoo_quote, currency)
     }
@@ -1008,7 +1011,11 @@ impl MarketDataProvider for YahooProvider {
             .and_then(|m| m.currency)
             .unwrap_or_else(|| ResolverChain::new().quote_currency(&"YAHOO".into(), context));
 
-        match response.quotes() {
+        match fork_session::daily_quotes(
+            &response,
+            start.timestamp()..=end.timestamp(),
+            Utc::now().timestamp(),
+        ) {
             Ok(yahoo_quotes) => {
                 let quotes: Vec<Quote> = yahoo_quotes
                     .into_iter()

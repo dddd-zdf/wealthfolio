@@ -87,6 +87,11 @@ To see the full divergence:
   capital at each point. Tooltips retain the balance, and the dotted line marks
   the opening valuation. Top holdings suppress stale quotes' prior-session
   moves.
+- **Yahoo stock and ETF prices.** During the exchange's regular session, the
+  latest trade in the daily chart response updates the current price, even if
+  the daily bar has no close yet. After hours, daily closes take precedence.
+  Both scheduled and manual refreshes use this rule in
+  `crates/market-data/src/provider/yahoo/fork_session.rs`.
 - **Background updates (#15).** The server refreshes prices every 5 minutes
   during NYSE/TSX hours and hourly otherwise. The first scheduled opening
   refresh targets 09:30:30 New York to allow opening prices to arrive. It skips
