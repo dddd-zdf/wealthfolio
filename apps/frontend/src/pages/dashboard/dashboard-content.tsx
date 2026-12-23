@@ -2,7 +2,7 @@ import { isValuationComplete } from "@/lib/valuation";
 import { useTranslation } from "react-i18next";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { calculatePerformanceSummary, isWeb } from "@/adapters";
-import { HistoryChart, type HistoryChartData } from "@/components/history-chart";
+import { HistoryChart } from "@/components/history-chart";
 import { ReturnPercent } from "@/components/return-percent";
 import { useHapticFeedback } from "@/hooks";
 import { useCurrentValuation } from "@/hooks/use-current-account-valuations";
@@ -10,58 +10,31 @@ import { useHoldings } from "@/hooks/use-holdings";
 import { HoldingsScopeNotice } from "@/components/holdings-scope-notice";
 import { useValuationHistory } from "@/hooks/use-valuation-history";
 import { HoldingType, isAlternativeAssetKind } from "@/lib/constants";
-import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
 import { holdingsForSession } from "@/lib/fork-performance";
 import { QueryKeys } from "@/lib/query-keys";
 import { useSettingsContext } from "@/lib/settings-provider";
 import { PortfolioUpdateTrigger } from "@/pages/dashboard/portfolio-update-trigger";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import type { TimePeriod as UITimePeriod } from "@wealthfolio/ui";
 import { GainAmount, GainPercent, IntervalSelector } from "@wealthfolio/ui";
 import { DatePeriodPicker } from "@/features/spending/components/date-period-picker";
 import { PeriodNavigation } from "@/features/spending/components/period-navigation";
 import { Skeleton } from "@wealthfolio/ui/components/ui/skeleton";
 import { format } from "date-fns";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { HealthStatusIndicator } from "@/components/health-status-icon";
 import { PrivacyToggle } from "@/components/privacy-toggle";
 import type { AccountScope } from "@/lib/types";
 import { accountScopeKey } from "@/pages/allocation-targets/components/target-scope";
 import { AccountsSummary } from "./accounts-summary";
 import {
-  getDashboardChartGain,
+  useDashboardChartDisplay,
   useDashboardChart,
   useDashboardIntraday,
-  withBreakEven,
-  matchesValuation,
 } from "./fork-dashboard";
 import Balance from "./balance";
 import SavingGoals from "./goals";
 import TopHoldings from "./top-holdings";
 import { useDashboardPeriod } from "./use-dashboard-period";
-
-function getDashboardChartMinDomainSpanRatio(period: UITimePeriod | null): number {
-  switch (period) {
-    // A whole session rarely moves more than a percent or two; a wide floor
-    // flattens a real move into a near-straight line.
-    case "1D":
-      return 0.004;
-    case "1W":
-      return 0.035;
-    case "1M":
-    case "3M":
-      return 0.08;
-    case "6M":
-    case "YTD":
-    case "1Y":
-      return 0.16;
-    case "5Y":
-    case "ALL":
-      return 0.2;
-    default:
-      return 0.12;
-  }
-}
 
 interface DashboardContentProps {
   scope?: AccountScope;
@@ -184,12 +157,10 @@ export function DashboardContent({
     ((endDate === undefined || endDate >= todayISO) &&
       !isValuationComplete(portfolioCurrentValuation?.summary.valueStatus)) ||
     hasIncompleteHistory;
-  const shortPeriod = isDayChange || selectedInterval === "1W";
   const performance =
     hasIncompletePeriod || (isDayChange && isHoldingsComplete === false)
       ? undefined
       : portfolioPerformance;
-  const gainLossAmount = performancePeriodPnl(performance);
   const isGainLoading =
     !loadDetails ||
     isPortfolioPerformanceLoading ||
@@ -204,51 +175,19 @@ export function DashboardContent({
       ? valuationHistory?.[valuationHistory.length - 1]?.calculatedAt
       : undefined);
 
-  const performancePeriod = !isPerformancePlaceholder ? portfolioPerformance?.period : undefined;
-  // The first observation can be hours or days after the period opened.
-  const openingDate = performancePeriod?.startDate ?? (isDayChange ? startDate : undefined);
-  const openingPoint = openingDate
-    ? chartData.find((point) => point.date === openingDate)
-    : chartData[0];
-  const endPoint = chartData.at(-1);
-  const performanceEnd = endPoint?.date === performancePeriod?.endDate ? endPoint : undefined;
-  const baseline =
-    openingPoint && !openingPoint.isUnavailable && openingPoint.currency === baseCurrency
-      ? openingPoint
-      : undefined;
-  const displayData = useMemo(
-    () => withBreakEven(forkChart.chartData, baseline, performanceEnd, gainLossAmount, isAllTime),
-    [forkChart.chartData, baseline, performanceEnd, gainLossAmount, isAllTime],
-  );
-  const [activePoint, setActivePoint] = useState<HistoryChartData | null>(null);
-  const hoveredPoint =
-    activePoint && !isChartLoading && displayData.includes(activePoint) ? activePoint : null;
-  let hoveredGain = null;
-  if (hoveredPoint && !matchesValuation(hoveredPoint, performanceEnd)) {
-    if (
-      baseline &&
-      hoveredPoint.date.slice(0, 10) >= baseline.date &&
-      !hasIncompleteHistory &&
-      (!shortPeriod || gainLossAmount != null)
-    ) {
-      hoveredGain = getDashboardChartGain(
-        hoveredPoint,
-        baseline,
-        shortPeriod && presentedReturn(performance, "twr")?.view === "twr"
-          ? "timeWeighted"
-          : undefined,
-      );
-    } else if (!isGainLoading) {
-      hoveredGain = { amount: null, percent: null };
-    }
-  }
-  const displayedCurrency = hoveredPoint?.currency ?? baseCurrency;
-  const displayedGain = hoveredGain ? hoveredGain.amount : gainLossAmount;
-
-  const chartMinDomainSpanRatio = useMemo(
-    () => getDashboardChartMinDomainSpanRatio(selectedInterval),
-    [selectedInterval],
-  );
+  const { chartProps, hoveredPoint, hoveredGain, displayedCurrency, displayedGain } =
+    useDashboardChartDisplay({
+      points: forkChart.chartData,
+      dailyChartData: chartData,
+      selectedInterval,
+      startDate,
+      baseCurrency,
+      performance,
+      performancePeriod: isPerformancePlaceholder ? undefined : portfolioPerformance?.period,
+      hasIncompleteHistory,
+      isChartLoading,
+      isGainLoading,
+    });
   const isNegative = totalValue < 0;
 
   return (
@@ -357,21 +296,7 @@ export function DashboardContent({
       >
         <div className="h-70">
           <div className="h-full">
-            <HistoryChart
-              data={displayData}
-              isLoading={isChartLoading}
-              scaleMode="fit-visible"
-              minDomainSpanRatio={chartMinDomainSpanRatio}
-              showBreakEven
-              timeDomain={forkChart.timeDomain}
-              onActivePointChange={setActivePoint}
-              keepTooltipWithinChart
-              color={
-                shortPeriod && gainLossAmount != null && gainLossAmount < 0
-                  ? "var(--loss)"
-                  : "var(--investments)"
-              }
-            />
+            <HistoryChart {...chartProps} timeDomain={forkChart.timeDomain} />
           </div>
           {(forkChart.chartData.length > 0 || period.code === null) && (
             <div className="flex w-full justify-center">
