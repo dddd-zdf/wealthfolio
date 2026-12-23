@@ -26,7 +26,12 @@ interface SwipablePageProps {
   withPadding?: boolean;
   withMobileNavOffset?: boolean;
   title?: string;
-  mobileActionsPlacement?: "below" | "header";
+  /**
+   * Where a phone shows a view's actions: beside the strip, below it, or at the top of the
+   * view itself. Views with different actions need "view" or "header", since a row that comes
+   * and goes below the strip moves the content.
+   */
+  mobileActionsPlacement?: "below" | "header" | "view";
   /**
    * When set, the most recently selected view is remembered in localStorage
    * under this key. Used as the fallback when the URL has no `?tab=` param,
@@ -306,7 +311,7 @@ export function SwipablePage({
                   {mobileActionsInHeader && currentActions}
                 </div>
               </div>
-              {currentActions && !mobileActionsInHeader && (
+              {currentActions && mobileActionsPlacement === "below" && (
                 <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
                   {currentActions}
                 </div>
@@ -330,6 +335,11 @@ export function SwipablePage({
                         withMobileNavOffset && "pb-[var(--mobile-nav-total-offset)]",
                       )}
                     >
+                      {v.actions && mobileActionsPlacement === "view" && (
+                        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 pb-2">
+                          {v.actions}
+                        </div>
+                      )}
                       {typeof v.content === "function"
                         ? v.content(v.value === currentView)
                         : v.content}

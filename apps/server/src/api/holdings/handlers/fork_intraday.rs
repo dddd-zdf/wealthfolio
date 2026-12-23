@@ -12,7 +12,7 @@ use wealthfolio_core::portfolio::valuation::intraday::{
 use wealthfolio_core::portfolios::AccountScope;
 
 use super::{get_historical_valuations_for_scope, resolve_holdings_scope};
-use crate::api::{holdings::dto::HistoryFilterBody, shared::holdings_accounts};
+use crate::api::{holdings::dto::HistoryFilterBody, shared::accounts_for_purpose};
 use crate::{
     error::{ApiError, ApiResult},
     main_lib::AppState,
@@ -57,7 +57,11 @@ pub async fn get_intraday_valuations(
 
     tokio::task::spawn_blocking(move || {
         let scope = resolve_holdings_scope(&parsed.filter, &state)?;
-        let accounts = holdings_accounts(&state, &scope.account_ids)?;
+        let accounts = accounts_for_purpose(
+            &state,
+            &scope.account_ids,
+            wealthfolio_core::accounts::AccountPurpose::Holdings,
+        )?;
         let account_ids = accounts
             .iter()
             .map(|account| account.id.clone())

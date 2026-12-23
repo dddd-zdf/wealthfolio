@@ -68,6 +68,12 @@ interface HistoryChartProps {
   onActivePointChange?: (point: HistoryChartData | null) => void;
   /** Keep the tooltip below the top of the plot, even on wide screens. */
   keepTooltipWithinChart?: boolean;
+  /** Tooltip label for the plotted value; defaults to "Total value". */
+  valueLabel?: string;
+  /** Leaves out the net deposits line and its tooltip row, e.g. for a balance owed. */
+  hideNetContribution?: boolean;
+  /** The line's colour below zero; defaults to --loss. */
+  negativeColor?: string;
 }
 
 const timeOf = (item: HistoryChartData) => Date.parse(item.date);
@@ -88,6 +94,9 @@ interface CustomTooltipProps extends TooltipBaseProps {
   showBreakEven: boolean;
   color: string;
   onActivePointChange?: (point: HistoryChartData | null) => void;
+  negativeColor: string;
+  valueLabel?: string;
+  hideNetContribution?: boolean;
 }
 
 const CustomTooltip = ({
@@ -98,6 +107,9 @@ const CustomTooltip = ({
   showBreakEven,
   color,
   onActivePointChange,
+  negativeColor,
+  valueLabel,
+  hideNetContribution,
 }: CustomTooltipProps) => {
   const dateFormatting = useDateFormatting();
 
@@ -116,7 +128,7 @@ const CustomTooltip = ({
   }
 
   const comparisonValue = showBreakEven ? tvPayload.breakEven : tvPayload.netContribution;
-  const tooltipColor = lineColorAt(tvPayload.totalValue, color);
+  const tooltipColor = lineColorAt(tvPayload.totalValue, color, negativeColor);
 
   return (
     <div className="bg-popover pointer-events-none grid grid-cols-1 gap-1.5 rounded-md border p-2 shadow-md">
@@ -130,7 +142,7 @@ const CustomTooltip = ({
         <div className="flex items-center space-x-1.5">
           <span className="block h-0.5 w-3" style={{ backgroundColor: tooltipColor }} />
           <span className="text-muted-foreground text-xs">
-            {t("common:component.total_value_label")}
+            {valueLabel ?? t("common:component.total_value_label")}
           </span>
         </div>
         <AmountDisplay
@@ -140,7 +152,7 @@ const CustomTooltip = ({
           className="text-xs font-semibold"
         />
       </div>
-      {isChartHovered && comparisonValue != null && (
+      {isChartHovered && !hideNetContribution && comparisonValue != null && (
         <div className="flex items-center justify-between space-x-2">
           <div className="flex items-center space-x-1.5">
             <span
@@ -165,6 +177,30 @@ const CustomTooltip = ({
   );
 };
 
+/**
+ * Where y=0 falls in the line's and area's colour gradients (0 = top, 1 = bottom). The
+ * gradients use the shapes' own bounding box, which runs from the highest to the lowest
+ * value (the area's base is 0, inside that range when it crosses zero), not the chart's
+ * padded scale: measured against the scale, the split drifted away from zero and coloured
+ * small values on the wrong side.
+ */
+export function zeroSplit(data: { totalValue: number }[]): {
+  zeroOffset: number;
+  allPositive: boolean;
+  allNegative: boolean;
+} {
+  if (data.length === 0) return { zeroOffset: 0, allPositive: true, allNegative: false };
+  let min = Infinity;
+  let max = -Infinity;
+  for (const d of data) {
+    if (d.totalValue < min) min = d.totalValue;
+    if (d.totalValue > max) max = d.totalValue;
+  }
+  if (min >= 0) return { zeroOffset: 1, allPositive: true, allNegative: false };
+  if (max <= 0) return { zeroOffset: 0, allPositive: false, allNegative: true };
+  return { zeroOffset: max / (max - min), allPositive: false, allNegative: false };
+}
+
 export function HistoryChart({
   data: sourceData,
   isLoading,
@@ -179,6 +215,9 @@ export function HistoryChart({
   color = "var(--gain)",
   onActivePointChange,
   keepTooltipWithinChart,
+  valueLabel,
+  hideNetContribution,
+  negativeColor = "var(--loss)",
 }: HistoryChartProps) {
   const { t } = useTranslation();
   const scrubHaptic = useChartScrubHaptic();
@@ -221,22 +260,8 @@ export function HistoryChart({
     },
   } satisfies ChartConfig;
 
-  // Compute where y=0 falls in the gradient (0=top, 1=bottom)
-  // to split green (positive) / red (negative) fill & stroke
-  const { zeroOffset, allPositive, allNegative } = useMemo(() => {
-    if (data.length === 0) return { zeroOffset: 0, allPositive: true, allNegative: false };
-    let min = Infinity;
-    let max = -Infinity;
-    for (const d of data) {
-      if (d.totalValue < min) min = d.totalValue;
-      if (d.totalValue > max) max = d.totalValue;
-    }
-    if (min >= 0) return { zeroOffset: 1, allPositive: true, allNegative: false };
-    if (max <= 0) return { zeroOffset: 0, allPositive: false, allNegative: true };
-    const [domainMin, domainMax] = scaleConfig.domain;
-    const offset = domainMax / (domainMax - domainMin);
-    return { zeroOffset: offset, allPositive: false, allNegative: false };
-  }, [data, scaleConfig.domain]);
+  // Where y=0 falls in the gradients (0=top, 1=bottom), to split the colours.
+  const { zeroOffset, allPositive, allNegative } = useMemo(() => zeroSplit(data), [data]);
 
   // Build a map of date -> index for efficient lookup
   const dateToIndexMap = useMemo(() => {
@@ -334,7 +359,7 @@ export function HistoryChart({
   };
 
   return (
-    <ChartContainer config={chartConfig} className="h-full w-full" data-no-swipe-drag>
+    <ChartContainer config={chartConfig} className="h-full w-full">
       <AreaChart
         data={plotData}
         stackOffset="sign"
@@ -369,9 +394,9 @@ export function HistoryChart({
           <linearGradient id={fillGradientId} x1="0" y1="0" x2="0" y2="1">
             {allNegative ? (
               <>
-                <stop offset="5%" stopColor="var(--loss)" stopOpacity={0.2} />
-                <stop offset="70%" stopColor="var(--loss)" stopOpacity={0.12} />
-                <stop offset="100%" stopColor="var(--loss)" stopOpacity={0} />
+                <stop offset="5%" stopColor={negativeColor} stopOpacity={0.2} />
+                <stop offset="70%" stopColor={negativeColor} stopOpacity={0.12} />
+                <stop offset="100%" stopColor={negativeColor} stopOpacity={0} />
               </>
             ) : allPositive ? (
               <>
@@ -383,22 +408,14 @@ export function HistoryChart({
               <>
                 <stop offset="0%" stopColor={color} stopOpacity={0.2} />
                 <stop offset={zeroPercent} stopColor={color} stopOpacity={0.05} />
-                <stop offset={zeroPercent} stopColor="var(--loss)" stopOpacity={0.05} />
-                <stop offset="100%" stopColor="var(--loss)" stopOpacity={0.2} />
+                <stop offset={zeroPercent} stopColor={negativeColor} stopOpacity={0.05} />
+                <stop offset="100%" stopColor={negativeColor} stopOpacity={0.2} />
               </>
             )}
           </linearGradient>
           <linearGradient id={strokeGradientId} x1="0" y1="0" x2="0" y2="1">
-            {allNegative ? (
-              <stop offset="0%" stopColor="var(--loss)" />
-            ) : allPositive ? (
-              <stop offset="0%" stopColor={color} />
-            ) : (
-              <>
-                <stop offset={zeroPercent} stopColor={color} />
-                <stop offset={zeroPercent} stopColor="var(--loss)" />
-              </>
-            )}
+            <stop offset={zeroPercent} stopColor={color} />
+            <stop offset={zeroPercent} stopColor={negativeColor} />
           </linearGradient>
         </defs>
         <Tooltip
@@ -412,6 +429,9 @@ export function HistoryChart({
               showBreakEven={showBreakEven}
               color={color}
               onActivePointChange={onActivePointChange}
+              negativeColor={negativeColor}
+              valueLabel={valueLabel}
+              hideNetContribution={hideNetContribution}
             />
           }
         />
@@ -439,15 +459,18 @@ export function HistoryChart({
           animationDuration={300}
           animationEasing="ease-out"
           connectNulls={false}
-          type="monotone"
+          type="linear"
           dataKey="totalValue"
           shape={steppedBreakEven ? renderBalance : undefined}
-          stroke={`url(#${strokeGradientId})`}
+          // Browsers don't paint a gradient on a flat line, so only a line that crosses
+          // zero gets one.
+          stroke={allPositive ? color : allNegative ? negativeColor : `url(#${strokeGradientId})`}
+          strokeLinejoin="round"
           activeDot={(props: RechartsActiveDotProps & { payload?: HistoryChartData }) =>
             showMarkers && props.payload?.date && markerDateSet.has(props.payload.date) ? null : (
               <HistoryChartActiveDot
                 {...props}
-                stroke={lineColorAt(props.payload?.totalValue ?? 0, color)}
+                stroke={lineColorAt(props.payload?.totalValue ?? 0, color, negativeColor)}
               />
             )
           }
@@ -470,17 +493,18 @@ export function HistoryChart({
             style={{ pointerEvents: "none" }}
           />
         )}
-        {!showBreakEven && scaleConfig.showNetContribution && (
+        {!showBreakEven && !hideNetContribution && scaleConfig.showNetContribution && (
           <Area
             animationDuration={300}
             animationEasing="ease-out"
             connectNulls={false}
-            type="monotone"
+            type="linear"
             dataKey="netContribution"
             stroke="var(--muted-foreground)"
             activeDot={false}
             fill="transparent"
             strokeDasharray="5 5"
+            strokeLinejoin="round"
             strokeOpacity={isChartHovered ? 0.8 : 0}
             style={{ pointerEvents: "none" }}
           />
@@ -511,7 +535,7 @@ export function HistoryChart({
             x={timeDomain ? timeOf(singleDataPoint) : singleDataPoint.date}
             y={singleDataPoint.totalValue}
             r={4}
-            fill={lineColorAt(singleDataPoint.totalValue, color)}
+            fill={lineColorAt(singleDataPoint.totalValue, color, negativeColor)}
             stroke="var(--background)"
             strokeWidth={2}
           />
