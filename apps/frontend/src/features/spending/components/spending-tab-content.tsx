@@ -1,3 +1,4 @@
+import { ExpandablePercent } from "@/components/expandable-percent";
 import { getCategoryLabel } from "@/lib/taxonomy-labels";
 import { getBudgetGroupLabel } from "@/features/spending/lib/labels";
 import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
@@ -15,6 +16,7 @@ import {
 } from "recharts";
 
 import { DashboardCard } from "@/components/dashboard-card";
+import { DashboardSectionHeader, DashboardSectionLink } from "@/components/dashboard-section";
 import { useAccounts } from "@/hooks/use-accounts";
 import { useBalancePrivacy } from "@/hooks/use-balance-privacy";
 import { useTaxonomy } from "@/hooks/use-taxonomies";
@@ -83,6 +85,7 @@ import { CashFlowStrip } from "./cash-flow-strip";
 import { EventsCard } from "./events-card";
 import { SpendingTotal } from "./fork-spending-total";
 import { RecentActivityCard } from "./recent-activity-card";
+import { SpendingAccounts } from "./spending-accounts";
 import { SpendingCategoryRow } from "./spending-category-row";
 import { SpendingDeltaLine } from "./spending-delta-line";
 import { SpendingPeriodSelector } from "./spending-period-toggle";
@@ -979,11 +982,11 @@ export default function SpendingTabContent({
           <>
             {t("spending:tabContent.spendingAbovePrefix")}{" "}
             <span className="font-semibold">
-              {t("spending:tabContent.pctAbove", {
-                pct: numberFormatting.formatPercent(deltaPct, {
-                  digits: 0,
-                }),
-              })}
+              <ExpandablePercent
+                value={deltaPct}
+                digits={0}
+                around={(pct) => t("spending:tabContent.pctAbove", { pct })}
+              />
             </span>{" "}
             {t("spending:tabContent.thePriorPeriod")}
           </>
@@ -1427,7 +1430,8 @@ export default function SpendingTabContent({
             fits the main column beside the 24rem right column; below that the cards
             interleave in one column (order-*). */}
         <div className="@container grow px-4 pt-14 pb-[var(--mobile-nav-total-offset)] md:px-6 md:pt-12 md:pb-6 lg:px-10 lg:pt-14 lg:pb-8">
-          <div className="flex flex-col gap-6 @min-[53rem]:grid @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-12">
+          {/* Phones clip every flex box sideways (globals.css), which cuts the cards' shadow. */}
+          <div className="flex flex-col gap-6 overflow-visible! @min-[53rem]:grid @min-[53rem]:grid-cols-[minmax(0,2fr)_minmax(24rem,1fr)] @min-[53rem]:gap-12">
             <div className="contents @min-[53rem]:block @min-[53rem]:space-y-6">
               <DashboardCard
                 title={t("spending:tabContent.whereItWent")}
@@ -1443,12 +1447,9 @@ export default function SpendingTabContent({
                       value={whereItWentView}
                       onChange={(v) => setWhereItWentView(v as "list" | "map")}
                     />
-                    <Link
-                      to={dashboardInsightLinks.where}
-                      className="text-muted-foreground hover:text-foreground text-xs underline-offset-4 hover:underline"
-                    >
+                    <DashboardSectionLink to={dashboardInsightLinks.where}>
                       {t("spending:tabContent.viewAll")}
-                    </Link>
+                    </DashboardSectionLink>
                   </div>
                 }
               >
@@ -1476,7 +1477,11 @@ export default function SpendingTabContent({
                 )}
               </DashboardCard>
 
-              <div className="order-3 @min-[53rem]:order-none">
+              <div className="order-3 empty:hidden @min-[53rem]:order-none">
+                <SpendingAccounts />
+              </div>
+
+              <div className="order-4 @min-[53rem]:order-none">
                 <RecentActivityCard
                   activities={activities}
                   accountTypeById={accountTypeById}
@@ -1486,10 +1491,8 @@ export default function SpendingTabContent({
                 />
               </div>
 
-              <div className="order-6 @min-[53rem]:order-none">
-                <h2 className="pb-2 text-sm font-semibold tracking-tight">
-                  {t("spending:tabContent.digDeeper")}
-                </h2>
+              <div className="order-7 @min-[53rem]:order-none">
+                <DashboardSectionHeader title={t("spending:tabContent.digDeeper")} />
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
                   {INSIGHT_STAGES.map((s) => (
                     <Link
@@ -1538,7 +1541,7 @@ export default function SpendingTabContent({
               </div>
 
               {insights.length > 0 && (
-                <div className="border-border/40 bg-card/70 order-4 rounded-xl border p-4 backdrop-blur-xl md:p-5 @min-[53rem]:order-none">
+                <div className="border-border/40 bg-card/70 order-5 rounded-xl border p-4 backdrop-blur-xl md:p-5 @min-[53rem]:order-none">
                   <div className="mb-2 flex items-center gap-2">
                     <Icons.AlertCircle className="h-4 w-4 shrink-0" style={{ color: theme.deep }} />
                     <h3 className="text-foreground text-sm font-semibold">
@@ -1577,7 +1580,7 @@ export default function SpendingTabContent({
                 </div>
               )}
 
-              <div className="order-5 @min-[53rem]:order-none">
+              <div className="order-6 @min-[53rem]:order-none">
                 <EventsCard
                   activities={activities}
                   accountTypeById={accountTypeById}

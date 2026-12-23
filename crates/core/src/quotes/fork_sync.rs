@@ -2,7 +2,7 @@
 //! `sync_state.rs` through one-line hooks.
 //!
 //! - Long-closed positions only need prices for the days they were held
-//!   (`backfill_end_date`, `backfill_required_start`).
+//!   (`backfill_end_date`, `needs_position_backfill`).
 //! - Term deposits are priced from their terms, not fetched (`fetch_history`).
 //! - A sync reports only new or changed closes, so a refetch of unchanged data
 //!   does not trigger a portfolio recalculation (`changed_quote_count`).
@@ -19,6 +19,8 @@ use super::store::QuoteStore;
 use super::sync_state::{SymbolSyncPlan, SyncPlanningInputs};
 use super::types::{AssetId, Day, QuoteSource};
 use crate::assets::{Asset, DepositSpec};
+
+const CLOSED_POSITION_MARGIN_DAYS: i64 = 7;
 
 /// End of a BackfillHistory window for a non-FX asset.
 ///
@@ -37,28 +39,28 @@ pub(super) fn backfill_end_date(
                 && closed + Duration::days(CLOSED_POSITION_GRACE_PERIOD_DAYS) < planning_today =>
         {
             let held_until = inputs.activity_max.map_or(closed, |last| last.max(closed));
-            (held_until + Duration::days(BACKFILL_SAFETY_MARGIN_DAYS)).min(fetch_end_date)
+            (held_until + Duration::days(CLOSED_POSITION_MARGIN_DAYS)).min(fetch_end_date)
         }
         _ => fetch_end_date,
     }
 }
 
-/// Earliest quote a position's history needs before it stops counting as
-/// `NeedsBackfill`.
+/// Use the upstream gap tolerance except for long-closed positions.
 ///
 /// A sold position only needs prices for the days it was held: the buffer can
 /// start on a weekend or holiday that never gets a quote, which would refetch
 /// the same window on every sync.
-pub(super) fn backfill_required_start(
+pub(super) fn needs_position_backfill(
     inputs: &SyncPlanningInputs,
     activity_min: NaiveDate,
+    quote_min: NaiveDate,
     grace_period_days: i64,
     today: NaiveDate,
-) -> NaiveDate {
+) -> bool {
     if inputs.is_active || is_recently_closed(inputs, grace_period_days, today) {
-        activity_min - Duration::days(QUOTE_HISTORY_BUFFER_DAYS + BACKFILL_SAFETY_MARGIN_DAYS)
+        super::sync_state::needs_backfill(activity_min, quote_min)
     } else {
-        activity_min
+        activity_min < quote_min
     }
 }
 
@@ -369,7 +371,7 @@ mod backfill_end_date_tests {
         );
         assert_eq!(
             end,
-            d("2025-11-18") + Duration::days(BACKFILL_SAFETY_MARGIN_DAYS)
+            d("2025-11-18") + Duration::days(CLOSED_POSITION_MARGIN_DAYS)
         );
     }
 }

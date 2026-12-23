@@ -21,6 +21,7 @@ export function usePortfolioAllocations(
     isLoading,
     isError,
     error,
+    refetch,
   } = useQuery<PortfolioAllocations, Error>({
     queryKey: [QueryKeys.PORTFOLIO_ALLOCATIONS, accountFilter],
     queryFn: () => getPortfolioAllocations(accountFilter),
@@ -28,5 +29,5 @@ export function usePortfolioAllocations(
     placeholderData: options.keepPreviousData ? keepPreviousData : undefined,
   });
 
-  return { allocations, isLoading, isError, error };
+  return { allocations, isLoading, isError, error, refetch };
 }
