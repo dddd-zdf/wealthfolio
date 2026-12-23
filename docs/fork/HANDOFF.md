@@ -121,13 +121,14 @@ To see the full divergence:
 
 ## Upstream integration
 
-The [3.14.1 release](https://github.com/wealthfolio/wealthfolio/releases/tag/v3.14.1)
-(`60ce4477a`) merges into fork main at `40dfe8958`. Keep both parents.
-Dashboard sorting and institution groups retain managed-value editing and
-session returns. Investments keeps its stepped break-even line in place of the
-hover-only net deposit line. Other charts support upstream's liability balances.
-Active and recently closed positions use upstream's quote gap tolerance.
-Long-closed positions still limit backfills to the holding period plus a margin.
+The
+[3.14.1 release](https://github.com/wealthfolio/wealthfolio/releases/tag/v3.14.1)
+(`60ce4477a`) merges into fork main at `40dfe8958`. Keep both parents. Dashboard
+sorting and institution groups retain managed-value editing and session returns.
+Investments keeps its stepped break-even line in place of the hover-only net
+deposit line. Other charts support upstream's liability balances. Active and
+recently closed positions use upstream's quote gap tolerance. Long-closed
+positions still limit backfills to the holding period plus a margin.
 
 There are no new SQLite migrations. Negative cash now appears in liabilities,
 and Spending excludes pending, draft and voided transactions. Upstream suggests
