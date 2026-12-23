@@ -4,12 +4,13 @@ import type { HistoryChartData } from "@/components/history-chart";
 import { formatZonedDateKey } from "@/features/spending/lib/timezone";
 import { parseLocalDate } from "@/lib/utils";
 import { QueryKeys } from "@/lib/query-keys";
-import type { AccountScope } from "@/lib/types";
+import { performancePeriodPnl, presentedReturn } from "@/lib/performance";
+import type { AccountScope, PerformanceResult } from "@/lib/types";
 import { fromAbsolute } from "@internationalized/date";
 import { useQuery } from "@tanstack/react-query";
 import type { TimePeriod as UITimePeriod } from "@wealthfolio/ui";
 import { subBusinessDays } from "date-fns";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 // Regular North American session (9:30-16:00 ET); bars exclude extended hours.
 const REGULAR_SESSION_MS = 6.5 * 60 * 60 * 1000;
@@ -280,5 +281,123 @@ export function useDashboardChart({
     chartData,
     timeDomain,
     hasIntradayData: chartData !== dailyChartData,
+  };
+}
+
+function getDashboardChartMinDomainSpanRatio(period: UITimePeriod | null): number {
+  switch (period) {
+    // A whole session rarely moves more than a percent or two; a wide floor
+    // flattens a real move into a near-straight line.
+    case "1D":
+      return 0.004;
+    case "1W":
+      return 0.035;
+    case "1M":
+    case "3M":
+      return 0.08;
+    case "6M":
+    case "YTD":
+    case "1Y":
+      return 0.16;
+    case "5Y":
+    case "ALL":
+      return 0.2;
+    default:
+      return 0.12;
+  }
+}
+
+interface DashboardChartDisplayInput {
+  points: HistoryChartData[];
+  dailyChartData: HistoryChartData[];
+  selectedInterval: UITimePeriod | null;
+  startDate?: string;
+  baseCurrency: string;
+  performance?: PerformanceResult | null;
+  performancePeriod?: PerformanceResult["period"];
+  hasIncompleteHistory: boolean;
+  isChartLoading: boolean;
+  isGainLoading: boolean;
+}
+
+/** Keep the plotted guide and the headline on the same opening and closing valuations. */
+export function useDashboardChartDisplay({
+  points,
+  dailyChartData: chartData,
+  selectedInterval,
+  startDate,
+  baseCurrency,
+  performance,
+  performancePeriod,
+  hasIncompleteHistory,
+  isChartLoading,
+  isGainLoading,
+}: DashboardChartDisplayInput) {
+  const isDayChange = selectedInterval === "1D";
+  const shortPeriod = isDayChange || selectedInterval === "1W";
+  const isAllTime = selectedInterval === "ALL";
+  const gainLossAmount = performancePeriodPnl(performance);
+  // The first observation can be hours or days after the period opened.
+  const openingDate = performancePeriod?.startDate ?? (isDayChange ? startDate : undefined);
+  const openingPoint = openingDate
+    ? chartData.find((point) => point.date === openingDate)
+    : chartData[0];
+  const endPoint = chartData.at(-1);
+  const performanceEnd = endPoint?.date === performancePeriod?.endDate ? endPoint : undefined;
+  const baseline =
+    openingPoint && !openingPoint.isUnavailable && openingPoint.currency === baseCurrency
+      ? openingPoint
+      : undefined;
+  const displayData = useMemo(
+    () => withBreakEven(points, baseline, performanceEnd, gainLossAmount, isAllTime),
+    [points, baseline, performanceEnd, gainLossAmount, isAllTime],
+  );
+  const [activePoint, setActivePoint] = useState<HistoryChartData | null>(null);
+  const hoveredPoint =
+    activePoint && !isChartLoading && displayData.includes(activePoint) ? activePoint : null;
+  let hoveredGain = null;
+  if (hoveredPoint && !matchesValuation(hoveredPoint, performanceEnd)) {
+    if (
+      baseline &&
+      hoveredPoint.date.slice(0, 10) >= baseline.date &&
+      !hasIncompleteHistory &&
+      (!shortPeriod || gainLossAmount != null)
+    ) {
+      hoveredGain = getDashboardChartGain(
+        hoveredPoint,
+        baseline,
+        shortPeriod && presentedReturn(performance, "twr")?.view === "twr"
+          ? "timeWeighted"
+          : undefined,
+      );
+    } else if (!isGainLoading) {
+      hoveredGain = { amount: null, percent: null };
+    }
+  }
+  const displayedCurrency = hoveredPoint?.currency ?? baseCurrency;
+  const displayedGain = hoveredGain ? hoveredGain.amount : gainLossAmount;
+
+  const chartMinDomainSpanRatio = useMemo(
+    () => getDashboardChartMinDomainSpanRatio(selectedInterval),
+    [selectedInterval],
+  );
+  return {
+    hoveredPoint,
+    hoveredGain,
+    displayedCurrency,
+    displayedGain,
+    chartProps: {
+      data: displayData,
+      isLoading: isChartLoading,
+      scaleMode: "fit-visible" as const,
+      minDomainSpanRatio: chartMinDomainSpanRatio,
+      showBreakEven: true,
+      onActivePointChange: setActivePoint,
+      keepTooltipWithinChart: true,
+      color:
+        shortPeriod && gainLossAmount != null && gainLossAmount < 0
+          ? "var(--loss)"
+          : "var(--investments)",
+    },
   };
 }
