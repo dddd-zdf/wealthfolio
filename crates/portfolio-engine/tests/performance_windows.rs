@@ -84,6 +84,66 @@ fn assert_gain(result: &PerformanceResult, amount: Decimal) {
 }
 
 #[test]
+fn dashboard_ignores_accounts_that_started_after_the_selected_year() {
+    let mut p = pipeline(
+        r#"
+id: PREVIOUS-YEAR
+policy: { base_currency: USD, timezone: UTC, as_of: 2026-01-02 }
+accounts:
+  - { id: early, currency: USD }
+  - { id: later, currency: USD }
+  - { id: holdings, currency: USD, tracking_mode: HOLDINGS }
+observed_snapshots:
+  - { account: holdings, date: 2025-01-04, cash: {USD: 500} }
+activities:
+  - { id: deposit, account: early, type: DEPOSIT, date: 2024-01-01T12:00:00Z, amount: 1000 }
+  - { id: interest, account: early, type: INTEREST, date: 2024-06-01T12:00:00Z, amount: 100 }
+  - { id: new, account: later, type: DEPOSIT, date: 2025-01-03T12:00:00Z, amount: 500 }
+"#,
+    );
+    let period = Window {
+        start: Some("2024-01-02".parse().unwrap()),
+        end: Some("2025-01-02".parse().unwrap()),
+    };
+    // The dashboard reads only through the selected end date.
+    p.series.remove(&AccountId::new("later"));
+    p.series.remove(&AccountId::new("holdings"));
+    let lots = p.lots();
+    let inputs = p.inputs_for(&lots, MeasureProfile::Dashboard);
+    let ids = ["early", "later", "holdings"].map(AccountId::new);
+    let measure = |window| {
+        measure_scope(
+            &inputs,
+            "portfolio",
+            &ids,
+            window,
+            MeasureProfile::Dashboard,
+            false,
+        )
+        .unwrap()
+    };
+    let result = measure(period);
+    assert_eq!(result.summary.amount, Some(dec!(100)));
+    assert_eq!(result.summary.amount_status, SummaryStatus::Complete);
+    assert_eq!(result.returns.twr.period, Some(dec!(0.1)));
+
+    // A later holdings snapshot cannot disable replay for a transaction-only year.
+    assert!(scope_cash_flows(&inputs, &ids, period).unwrap().is_some());
+
+    // On the first activity date the missing history is a real gap.
+    let incomplete = measure(Window {
+        end: Some("2025-01-03".parse().unwrap()),
+        ..period
+    });
+    assert_eq!(incomplete.summary.amount, None);
+    assert!(incomplete
+        .data_quality
+        .warnings
+        .iter()
+        .any(|note| matches!(note, QualityNote::ScopeHistoryIncomplete { .. })));
+}
+
+#[test]
 fn full_history_ranges_include_the_first_day_gain_without_changing_returns() {
     // Quotes are constructed from the reported difference, not reporter data.
     let p = pipeline(REPORT);

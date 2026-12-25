@@ -211,7 +211,7 @@ pub fn scope_cash_flows(
     check_window(window)?;
     let started: Vec<AccountId> = scope
         .iter()
-        .filter(|a| has_started(&inputs.effects, a))
+        .filter(|a| has_started(&inputs.effects, a, window.end))
         .cloned()
         .collect();
     // A scope with a holdings account has no money-weighted return: its

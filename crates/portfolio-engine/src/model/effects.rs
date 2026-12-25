@@ -51,6 +51,9 @@ pub struct AccountProfile {
     /// activity, a holdings account an observed snapshot. One that has not
     /// holds and moves nothing, so a scope leaves it out (P-IDLE).
     pub started: bool,
+    /// First qualifying fact, so earlier windows can exclude later accounts.
+    #[serde(default)]
+    pub first_activity_or_snapshot: Option<NaiveDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

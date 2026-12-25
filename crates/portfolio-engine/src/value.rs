@@ -220,14 +220,18 @@ fn value_series(
     series
 }
 
-/// Whether `account` has started by `as_of`, from its facts (see
+/// Whether `account` has started by the window end (at most `as_of`), from its facts (see
 /// [`AccountProfile::started`]). Its stored rows never decide it: a started
 /// account whose rows are missing is a gap the scope must refuse (P-STRICT).
 /// An account the facts do not know is taken as started.
-pub(crate) fn has_started(effects: &Effects, account: &AccountId) -> bool {
-    effects
-        .account(account)
-        .is_none_or(|profile| profile.started)
+pub(crate) fn has_started(effects: &Effects, account: &AccountId, end: Option<NaiveDate>) -> bool {
+    effects.account(account).is_none_or(|profile| {
+        profile.started
+            && profile
+                .first_activity_or_snapshot
+                .zip(end)
+                .is_none_or(|(first, end)| first <= end)
+    })
 }
 
 /// The scoped read performance consumes (legacy
@@ -257,7 +261,7 @@ pub fn aggregate_scope(
         .join(",");
     let scope: Vec<AccountId> = scope
         .iter()
-        .filter(|id| has_started(effects, id))
+        .filter(|id| has_started(effects, id, window.end))
         .cloned()
         .collect();
     let scope = scope.as_slice();
@@ -2010,19 +2014,25 @@ fn priced_events(
             .get(id)
             .is_some_and(|account| account.tracking == TrackingMode::Holdings)
     };
-    let started: BTreeSet<&AccountId> = facts
+    let mut starts = BTreeMap::<&AccountId, NaiveDate>::new();
+    for (id, date) in facts
         .activities
         .iter()
         .filter(|a| a.date <= as_of && !holdings(&a.account))
-        .map(|a| &a.account)
+        .map(|a| (&a.account, a.date))
         .chain(
             facts
                 .observed_snapshots
                 .iter()
                 .filter(|s| s.date <= as_of && holdings(&s.account))
-                .map(|s| &s.account),
+                .map(|s| (&s.account, s.date)),
         )
-        .collect();
+    {
+        starts
+            .entry(id)
+            .and_modify(|first| *first = (*first).min(date))
+            .or_insert(date);
+    }
     let effects = Effects {
         base_currency: base.clone(),
         range,
@@ -2038,7 +2048,8 @@ fn priced_events(
                         kind: account.kind,
                         archived: account.archived,
                         cost_basis_method: account.cost_basis_method,
-                        started: started.contains(id),
+                        started: starts.contains_key(id),
+                        first_activity_or_snapshot: starts.get(id).copied(),
                     },
                 )
             })
