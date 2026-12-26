@@ -12,6 +12,22 @@ server. See the handoff's CI scope before selecting checks. Desktop/mobile
 builds are opt-in; CI/docs-only changes do not need app E2E tests or a
 production redeploy.
 
+## Build storage on this fork
+
+- Run Rust checks on the development VM with the pinned toolchain or use CI.
+  Build on Windows only when requested. Reuse the VM's normal Cargo cache across
+  checks. Use a temporary target directory for isolated experiments and clean up
+  only the directory you created, including after failures.
+- Prefer the installed toolchain for focused tests. If a container is needed,
+  record whether its exact image tag already exists before pulling it.
+  `docker run --rm` removes the container but leaves the image behind. After the
+  last test, remove a builder tag you introduced only if it still points to the
+  same image and no running or stopped container uses it. Use
+  `docker image rm <tag>` without force and verify the result.
+- Preserve existing caches, app and rollback images, volumes and backups. Avoid
+  broad Docker prunes. Report any temporary artifacts left behind and why.
+  Production images are built in CI and pulled by the server.
+
 ## Working agreements
 
 - Resolve routine implementation choices from nearby code. State material
