@@ -100,7 +100,10 @@ pub struct PortfolioJobConfig {
 pub fn enqueue_portfolio_job(state: Arc<AppState>, config: PortfolioJobConfig) {
     spawn_portfolio_job(
         state.portfolio_coordinator.clone(),
-        ServerJobObserver::new(&state),
+        ServerJobObserver::for_history_rebuild(
+            &state,
+            config.force_full && config.account_ids.is_none(),
+        ),
         config,
     );
 }
@@ -179,7 +182,10 @@ pub async fn process_portfolio_job(
     state: Arc<AppState>,
     config: PortfolioJobConfig,
 ) -> ApiResult<()> {
-    let observer = ServerJobObserver::new(&state);
+    let observer = ServerJobObserver::for_history_rebuild(
+        &state,
+        config.force_full && config.account_ids.is_none(),
+    );
     run_portfolio_job(&state.portfolio_coordinator, &observer, config).await
 }
 
