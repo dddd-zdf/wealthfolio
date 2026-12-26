@@ -37,6 +37,7 @@ pub(crate) struct ServerJobObserver {
     warm_after_update: bool,
     /// Set when this job's market sync stored a new or changed close.
     prices_changed: AtomicBool,
+    intraday_rebuild: Option<Arc<AppState>>,
 }
 
 impl ServerJobObserver {
@@ -49,6 +50,16 @@ impl ServerJobObserver {
             false,
             false,
         )
+    }
+
+    /// Full-profile refreshes also repair derived intraday observations before
+    /// publishing completion, while the coordinator job is still serialized.
+    pub(crate) fn for_history_rebuild(state: &Arc<AppState>, full: bool) -> Self {
+        let mut observer = Self::new(state);
+        if full {
+            observer.intraday_rebuild = Some(state.clone());
+        }
+        observer
     }
 
     /// Domain-event jobs follow an edit and should warm the dashboard cache.
@@ -84,6 +95,7 @@ impl ServerJobObserver {
             background,
             warm_after_update,
             prices_changed: AtomicBool::new(false),
+            intraday_rebuild: None,
         }
     }
 
@@ -160,6 +172,15 @@ impl JobObserver for ServerJobObserver {
     }
 
     async fn update_completed(&self) {
+        if let Some(state) = &self.intraday_rebuild {
+            if reconcile_intraday_history(state).await.is_err() {
+                tracing::warn!("Could not reconcile retained intraday history");
+                self.event_bus.publish(ServerEvent::with_payload(
+                    PORTFOLIO_UPDATE_ERROR,
+                    json!("Intraday history could not be reconciled"),
+                ));
+            }
+        }
         self.clear_health_cache();
         match cache_action(
             self.background,
@@ -235,6 +256,18 @@ fn market_clock(now: DateTime<Utc>) -> Option<u32> {
     let local = now.with_timezone(&new_york);
     (!matches!(local.weekday(), Weekday::Sat | Weekday::Sun))
         .then(|| local.num_seconds_from_midnight())
+}
+
+async fn reconcile_intraday_history(state: &AppState) -> crate::error::ApiResult<()> {
+    state
+        .valuation_repository
+        .reconcile_intraday_history(
+            state.base_currency()?,
+            state.timezone()?,
+            Utc::now() - chrono::Duration::days(INTRADAY_RETENTION_DAYS),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn record_intraday_sample(

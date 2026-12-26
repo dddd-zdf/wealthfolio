@@ -2,7 +2,7 @@
 //!
 //! These chart observations come from complete, clean daily projection rows.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use diesel::result::Error as DieselError;
@@ -15,6 +15,7 @@ use wealthfolio_core::portfolio::valuation::intraday::{
     IntradayAccountSample, IntradayValuationPoint, ReconstructedIntradaySample,
 };
 use wealthfolio_core::portfolio::valuation::DailyAccountValuation;
+use wealthfolio_core::utils::time_utils::parse_user_timezone_or_default;
 
 use super::ValuationRepository;
 use crate::db::get_connection;
@@ -30,6 +31,12 @@ struct IntradaySampleRow {
     total_value_base: String,
     #[diesel(sql_type = Text, column_name = "net_contribution_base")]
     net_contribution_base: String,
+}
+
+#[derive(QueryableByName)]
+struct IntradayTimestampRow {
+    #[diesel(sql_type = BigInt)]
+    timestamp: i64,
 }
 
 #[derive(QueryableByName)]
@@ -130,6 +137,104 @@ impl ValuationRepository {
                     Err(StorageError::QueryFailed(DieselError::RollbackTransaction)) => Ok(0),
                     result => Ok(result?),
                 }
+            })
+            .await
+    }
+
+    /// Reconcile retained observations after a full daily history rebuild.
+    /// A stable, clean contribution may be repaired without changing the
+    /// observed market value. Missing observations are only filled for an
+    /// inactive account provably worth zero throughout that day.
+    pub async fn reconcile_intraday_history(
+        &self,
+        base_currency: String,
+        timezone: String,
+        since: DateTime<Utc>,
+    ) -> Result<usize> {
+        let tz = parse_user_timezone_or_default(&timezone);
+        self.writer
+            .exec(move |conn| {
+                let result = conn.transaction::<_, StorageError, _>(|conn| {
+                    let timestamps = sql_query(
+                        "SELECT DISTINCT timestamp FROM intraday_account_samples
+                         WHERE base_currency = ? AND timestamp >= ? ORDER BY timestamp",
+                    )
+                    .bind::<Text, _>(&base_currency)
+                    .bind::<BigInt, _>(since.timestamp())
+                    .load::<IntradayTimestampRow>(conn)?;
+                    let mut days = BTreeMap::<NaiveDate, (i64, i64)>::new();
+                    for row in timestamps {
+                        let timestamp = DateTime::<Utc>::from_timestamp(row.timestamp, 0)
+                            .ok_or_else(|| StorageError::SerializationError(
+                                "Invalid intraday sample timestamp".into()
+                            ))?;
+                        days.entry(timestamp.with_timezone(&tz).date_naive())
+                            .and_modify(|range| range.1 = row.timestamp)
+                            .or_insert((row.timestamp, row.timestamp));
+                    }
+                    let mut repaired = 0;
+                    for (day, (first, last)) in days {
+                        // Require both daily anchors, equal contributions and no
+                        // flows/activities. Never infer the timing of real flows.
+                        // Exclude adjacent UTC activity dates as a conservative
+                        // guard for timezone differences.
+                        repaired += sql_query(
+                            "WITH stable AS (
+                               SELECT d.account_id, d.base_currency, d.total_value_base,
+                                      d.net_contribution_base,
+                                      (a.is_active = 0 AND CAST(d.total_value_base AS NUMERIC) = 0
+                                       AND CAST(p.total_value_base AS NUMERIC) = 0) AS closed_zero
+                               FROM daily_account_valuation d
+                               JOIN daily_account_valuation p ON p.account_id = d.account_id
+                                 AND p.base_currency = d.base_currency
+                                 AND p.valuation_date = date(d.valuation_date, '-1 day')
+                               JOIN accounts a ON a.id = d.account_id
+                               WHERE d.valuation_date = ? AND d.base_currency = ?
+                                 AND a.is_archived = 0
+                                 AND d.value_status_base = 'COMPLETE'
+                                 AND p.value_status_base = 'COMPLETE'
+                                 AND d.net_contribution_base = p.net_contribution_base
+                                 AND CAST(d.external_inflow_base AS NUMERIC) = 0
+                                 AND CAST(d.external_outflow_base AS NUMERIC) = 0
+                                 AND NOT EXISTS (
+                                   SELECT 1 FROM activities act WHERE act.account_id = d.account_id
+                                     AND act.activity_date >= date(d.valuation_date, '-1 day')
+                                     AND act.activity_date < date(d.valuation_date, '+2 days')
+                                 )
+                                 AND NOT EXISTS (
+                                   SELECT 1 FROM projection_state ps
+                                   WHERE ps.dirty_from <= d.valuation_date
+                                     AND (ps.scope = '@all' OR ps.scope = d.account_id)
+                                 )
+                             ), times AS (
+                               SELECT DISTINCT timestamp FROM intraday_account_samples
+                               WHERE base_currency = ? AND timestamp BETWEEN ? AND ?
+                             )
+                             INSERT INTO intraday_account_samples
+                               (account_id, timestamp, base_currency, total_value_base, net_contribution_base)
+                             SELECT d.account_id, t.timestamp, d.base_currency,
+                                    COALESCE(s.total_value_base, d.total_value_base),
+                                    d.net_contribution_base
+                             FROM stable d CROSS JOIN times t
+                             LEFT JOIN intraday_account_samples s
+                               ON s.account_id = d.account_id AND s.timestamp = t.timestamp
+                               AND s.base_currency = d.base_currency
+                             WHERE (s.account_id IS NULL AND d.closed_zero)
+                                OR (s.account_id IS NOT NULL
+                                    AND s.net_contribution_base <> d.net_contribution_base)
+                             ON CONFLICT(account_id, timestamp, base_currency) DO UPDATE SET
+                               net_contribution_base = excluded.net_contribution_base",
+                        )
+                        .bind::<Text, _>(day.to_string())
+                        .bind::<Text, _>(&base_currency)
+                        .bind::<Text, _>(&base_currency)
+                        .bind::<BigInt, _>(first)
+                        .bind::<BigInt, _>(last)
+                        .execute(conn)?;
+                    }
+                    Ok(repaired)
+                })?;
+                Ok(result)
             })
             .await
     }
@@ -325,6 +430,117 @@ mod tests {
         ))
         .execute(conn)
         .expect("insert test account");
+    }
+
+    #[tokio::test]
+    async fn full_history_reconciles_closed_accounts_and_preserves_market_observations() {
+        std::env::set_var("CONNECT_API_URL", "http://test.local");
+        let dir = tempdir().expect("temp dir");
+        let db_path = dir.path().join("test.db").to_string_lossy().to_string();
+        run_migrations(&db_path).expect("migrations");
+        let pool = create_pool(&db_path).expect("pool");
+        let writer = spawn_writer((*pool).clone()).expect("writer");
+        {
+            let mut conn = get_connection(&pool).expect("connection");
+            for id in ["market", "closed", "dirty", "flow", "missing_active"] {
+                insert_account(&mut conn, id, false);
+            }
+            sql_query("UPDATE accounts SET is_active = 0 WHERE id IN ('closed', 'dirty', 'flow')")
+                .execute(&mut conn)
+                .expect("close accounts");
+            sql_query("UPDATE projection_state SET dirty_from = NULL")
+                .execute(&mut conn)
+                .expect("clear initial projection marker");
+        }
+        let repository = ValuationRepository::new(pool.clone(), writer);
+        let first = Utc.with_ymd_and_hms(2025, 1, 15, 14, 30, 0).unwrap();
+        let second = first + chrono::Duration::minutes(5);
+        // Observe the existing account before importing the historical accounts.
+        let mut market = valuation("market", "USD", ValuationStatus::Complete);
+        repository
+            .replace_valuations_for_account("market", None, &[market.clone()])
+            .await
+            .expect("initial market valuation");
+        repository
+            .record_intraday_sample(first, date(), "USD".into(), first)
+            .await
+            .expect("first market observation");
+        market.total_value_base += Decimal::ONE;
+        repository
+            .replace_valuations_for_account("market", None, &[market.clone()])
+            .await
+            .expect("updated market valuation");
+        repository
+            .record_intraday_sample(second, date(), "USD".into(), first)
+            .await
+            .expect("second market observation");
+
+        for id in ["market", "closed", "dirty", "flow", "missing_active"] {
+            let mut current = valuation(id, "USD", ValuationStatus::Complete);
+            current.net_contribution_base = Decimal::new(80, 0);
+            if id != "market" && id != "missing_active" {
+                current.total_value_base = Decimal::ZERO;
+                current.net_contribution_base = Decimal::new(-50, 0);
+            }
+            let mut previous = current.clone();
+            previous.valuation_date = date().pred_opt().expect("previous day");
+            previous.id = format!("{id}_{}", previous.valuation_date);
+            if id == "flow" {
+                current.external_inflow_base = Decimal::ONE;
+            }
+            repository
+                .replace_valuations_for_account(id, None, &[previous, current])
+                .await
+                .expect("rebuilt daily valuations");
+        }
+        {
+            let mut conn = get_connection(&pool).expect("connection");
+            sql_query(
+                "INSERT INTO projection_state (dirty_from, scope, version)
+                       VALUES (?, 'dirty', 1) ON CONFLICT(scope)
+                       DO UPDATE SET dirty_from = excluded.dirty_from",
+            )
+            .bind::<Text, _>(date().to_string())
+            .execute(&mut conn)
+            .expect("mark incomplete projection dirty");
+        }
+        assert_eq!(
+            repository
+                .reconcile_intraday_history("USD".into(), "America/Vancouver".into(), first)
+                .await
+                .expect("reconcile"),
+            4
+        );
+        let ids = ["market", "closed", "dirty", "flow", "missing_active"].map(str::to_string);
+        let samples = repository
+            .get_intraday_samples(&ids, "USD", first)
+            .expect("samples");
+        assert_eq!(samples.len(), 4);
+        let market: Vec<_> = samples
+            .iter()
+            .filter(|s| s.account_id == "market")
+            .collect();
+        assert_eq!(market[0].point.total_value_base, Decimal::new(12345, 2));
+        assert_eq!(market[1].point.total_value_base, Decimal::new(12445, 2));
+        assert!(market
+            .iter()
+            .all(|s| s.point.net_contribution_base == Decimal::new(80, 0)));
+        let closed: Vec<_> = samples
+            .iter()
+            .filter(|s| s.account_id == "closed")
+            .collect();
+        assert_eq!(closed.len(), 2);
+        assert!(closed
+            .iter()
+            .all(|s| s.point.total_value_base == Decimal::ZERO
+                && s.point.net_contribution_base == Decimal::new(-50, 0)));
+        assert_eq!(
+            repository
+                .reconcile_intraday_history("USD".into(), "America/Vancouver".into(), first)
+                .await
+                .expect("idempotent reconcile"),
+            0
+        );
     }
 
     #[tokio::test]
