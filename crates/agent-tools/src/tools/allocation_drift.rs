@@ -191,7 +191,7 @@ fn target_dto(target: &AllocationTarget, report: DriftReport) -> TargetDriftDto 
 
 /// Drift of `target` on the accounts it covers: the same accounts the app's
 /// targets page computes drift on.
-async fn drift_report(
+pub(crate) async fn drift_report(
     target: &AllocationTarget,
     portfolio_service: &dyn PortfolioServiceTrait,
     drift_service: &dyn DriftServiceTrait,

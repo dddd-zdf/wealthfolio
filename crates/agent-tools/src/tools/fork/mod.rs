@@ -13,6 +13,7 @@ pub mod commit_categories;
 pub mod create_account;
 pub mod data_admin;
 pub mod direct_categorization_rule;
+mod purchases;
 pub mod transfer_compat;
 
 use std::sync::Arc;
@@ -61,6 +62,7 @@ pub(crate) fn mcp_tools(upstream: Vec<Arc<dyn AgentTool>>) -> Vec<Arc<dyn AgentT
         }
     }
     tools.extend(fork_commits.into_iter().flatten());
+    tools.push(Arc::new(purchases::CalculatePurchases));
     tools
 }
 

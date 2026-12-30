@@ -2,4 +2,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
+# Keep both hooks compilation-free when this checkout delegates builds to CI.
+if [[ "$(git config --get wealthfolio.pre-push-checks || true)" == "format" ]]; then
+  exec bash "$REPO_ROOT/scripts/ci-check.sh" --format-only
+fi
 exec "$REPO_ROOT/scripts/ci-check.sh"
