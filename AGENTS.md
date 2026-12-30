@@ -28,14 +28,16 @@ production redeploy.
   broad Docker prunes. Report any temporary artifacts left behind and why.
   Production images are built in CI and pulled by the server.
 
-## Rust builds on this fork
+## Local checks on this fork
 
 Use GitHub Actions for Rust builds, tests, Clippy and production images. Do not
-compile Rust locally unless necessary. Explain the specific need before running
-a local compilation. This includes Cargo checks and automatic Git hooks. For
-commits and pushes that would trigger local Rust compilation, run formatting and
-diff checks separately and use a per-command hooks override. Keep repository
-hooks configured and require the relevant GitHub checks before merging.
+compile Rust locally unless necessary. Explain the specific need first. Before
+committing, configure this clone with `git config core.hooksPath .githooks` and
+`git config wealthfolio.pre-push-checks format`. Both hooks then run Oxfmt and
+Rust formatting without compilation. Keep them enabled. Never bypass a failed
+hook to push. Fix the formatting or missing dependency and rerun
+`bash scripts/ci-check.sh --format-only`. A clean `git diff --check` alone is
+insufficient. Require the relevant GitHub checks before merging.
 
 ## Working agreements
 

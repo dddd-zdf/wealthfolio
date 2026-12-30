@@ -28,6 +28,20 @@ fi
 
 check_format() {
   echo "=== pnpm format:check ===" >&2
+  # A linked worktree may have no node_modules. Use the primary checkout's
+  # formatter only when its installed version matches this worktree's lock.
+  if [[ ! -x node_modules/.bin/oxfmt ]]; then
+    local primary locked bin
+    primary="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")"
+    bin="$primary/node_modules/oxfmt/bin/oxfmt"
+    locked="$(awk '/^      oxfmt:/{found=1} found && /version:/{print $2; exit}' pnpm-lock.yaml)"
+    if [[ -n "$locked" && -f "$bin" && "$(node "$bin" --version)" == "Version: $locked" ]]; then
+      node "$bin" --check .
+      return
+    fi
+    echo "Install the locked Oxfmt with pnpm install --frozen-lockfile --ignore-scripts." >&2
+    return 1
+  fi
   "${PNPM[@]}" format:check
 }
 
