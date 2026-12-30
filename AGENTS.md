@@ -28,6 +28,15 @@ production redeploy.
   broad Docker prunes. Report any temporary artifacts left behind and why.
   Production images are built in CI and pulled by the server.
 
+## Rust builds on this fork
+
+Use GitHub Actions for Rust builds, tests, Clippy and production images.
+Do not compile Rust locally unless necessary. Explain the specific need before
+running a local compilation. This includes Cargo checks and automatic Git hooks.
+For commits and pushes that would trigger local Rust compilation, run formatting
+and diff checks separately and use a per-command hooks override. Keep repository
+hooks configured and require the relevant GitHub checks before merging.
+
 ## Working agreements
 
 - Resolve routine implementation choices from nearby code. State material
