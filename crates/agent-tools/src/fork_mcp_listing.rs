@@ -19,6 +19,7 @@ pub const MCP_LISTED_TOOLS: &[&str] = &[
     "get_health_status",
     "get_asset_allocation",
     "get_income",
+    "calculate_purchases",
     // Spending analysis (read-only).
     "get_spending_report",
     "search_spending_transactions",

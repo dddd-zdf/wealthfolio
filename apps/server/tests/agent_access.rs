@@ -381,11 +381,19 @@ async fn mcp_pat_lifecycle() {
     assert_eq!(response.status(), 200);
     let list = parse_sse_data(&response.text().await.unwrap());
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(
-        tools.len(),
-        12,
-        "read-only catalog must expose 12 tools: {tools:?}"
-    );
+    let mut names: Vec<_> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    let mut expected: Vec<_> = wealthfolio_agent_tools::fork_mcp_listing::MCP_LISTED_TOOLS
+        .iter()
+        .copied()
+        .filter(|name| !matches!(*name, "mutate_activities" | "link_transfer_activities"))
+        .collect();
+    names.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(names, expected, "read-only tools");
+    assert!(names.contains(&"calculate_purchases"));
 
     // (h) tools/call succeeds and writes an audit row (awaited before the
     // response returns; the poll just tolerates sink latency).
