@@ -30,12 +30,11 @@ not infer the current deployment from older application notes.
 ## MCP purchase estimates
 
 The fork lists `calculate_purchases` under `holdings:read`. Configure
-`WF_PURCHASE_TARGET` (an active allocation target ID) and
-`WF_PURCHASE_SYMBOLS` (comma-separated unique display codes) on the host.
-Pass `amount` in base currency and optionally `eligible_symbols` to narrow
-the list. All candidates need full assignments in the target taxonomy.
-This buy-only calculation reads drift and classifications, excludes cash,
-and never drafts or submits trades.
+`WF_PURCHASE_TARGET` (an active allocation target ID) and `WF_PURCHASE_SYMBOLS`
+(comma-separated unique display codes) on the host. Pass `amount` in base
+currency and optionally `eligible_symbols` to narrow the list. All candidates
+need full assignments in the target taxonomy. This buy-only calculation reads
+drift and classifications, excludes cash, and never drafts or submits trades.
 
 ## What the fork changes
 
